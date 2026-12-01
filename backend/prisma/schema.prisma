@@ -48,6 +48,9 @@ model Hotel {
   invoiceFooter          String?           @db.Text
   ticketFooter           String?           @db.VarChar(255)
   logoFile               String?           @db.VarChar(100)
+  logoOnA4               Boolean           @default(true)
+  logoOnMM80             Boolean           @default(false)
+  logoOnMM58             Boolean           @default(false)
   publicDescription      String?           @db.Text
   publicDescriptionEn    String?           @db.Text
   depositPercent         Decimal           @default(60) @db.Decimal(5, 2)

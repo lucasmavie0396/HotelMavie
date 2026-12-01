@@ -312,7 +312,7 @@ export class DepositService {
   async render(reservation: DepositReservation, lang = mailLang(reservation.locale)) {
     const { hotel, guest } = reservation;
     const text = TEXT[lang];
-    const logo = hotel.logoFile ? await this.uploads.readForPdf(hotel.logoFile).catch(() => null) : null;
+    const logo = hotel.logoFile && hotel.logoOnA4 ? await this.uploads.readForPdf(hotel.logoFile).catch(() => null) : null;
     const timeZone = process.env.AT_TIMEZONE ?? 'Europe/Lisbon';
     const money = (value: { toString(): string } | number) =>
       formatCurrency(value, hotel.currency, lang === 'en' ? 'en-GB' : 'pt-PT');

@@ -1,4 +1,4 @@
-import { Hotel } from '@prisma/client';
+import { Hotel, PaperWidth } from '@prisma/client';
 import { UploadsService } from '../uploads/uploads';
 
 export const PROCESSED_BY = 'Processado por Computador';
@@ -21,8 +21,14 @@ export const COLORS = {
 
 type Doc = PDFKit.PDFDocument;
 
-export async function loadLogo(uploads: UploadsService, hotel: Pick<Hotel, 'logoFile'>) {
-  if (!hotel.logoFile) return null;
+export function showsLogo(hotel: Pick<Hotel, 'logoFile' | 'logoOnA4' | 'logoOnMM80' | 'logoOnMM58'>, paper: PaperWidth) {
+  if (!hotel.logoFile) return false;
+  if (paper === PaperWidth.A4) return hotel.logoOnA4;
+  return paper === PaperWidth.MM58 ? hotel.logoOnMM58 : hotel.logoOnMM80;
+}
+
+export async function loadLogo(uploads: UploadsService, hotel: Pick<Hotel, 'logoFile' | 'logoOnA4' | 'logoOnMM80' | 'logoOnMM58'>, paper: PaperWidth = PaperWidth.A4) {
+  if (!hotel.logoFile || !showsLogo(hotel, paper)) return null;
   try {
     return await uploads.readForPdf(hotel.logoFile);
   } catch {

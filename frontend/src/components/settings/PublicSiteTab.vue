@@ -65,6 +65,14 @@ async function uploadLogo(event: Event) {
 }
 
 const removeLogo = () => run(() => api.delete(`/hotels/${hotels.selectedId}/logo`), t('siteTab.logoRemoved'));
+
+type LogoOption = 'logoOnA4' | 'logoOnMM80' | 'logoOnMM58';
+const LOGO_OPTIONS: { key: LogoOption; label: string }[] = [
+  { key: 'logoOnA4', label: 'siteTab.logoA4' },
+  { key: 'logoOnMM80', label: 'siteTab.logoMM80' },
+  { key: 'logoOnMM58', label: 'siteTab.logoMM58' },
+];
+const setLogoOption = (key: LogoOption, value: boolean) => run(() => api.patch(`/hotels/${hotels.selectedId}`, { [key]: value }), t('siteTab.logoOptionsSaved'));
 </script>
 
 <template>
@@ -87,6 +95,14 @@ const removeLogo = () => run(() => api.delete(`/hotels/${hotels.selectedId}/logo
           </label>
           <button v-if="hotel?.logoFile" class="btn-secondary" type="button" :disabled="busy" @click="removeLogo">{{ t('siteTab.remove') }}</button>
         </div>
+        <fieldset v-if="hotel" class="space-y-1 pt-2" data-testid="logo-options">
+          <legend class="font-medium text-slate-700">{{ t('siteTab.logoOn') }}</legend>
+          <label v-for="option in LOGO_OPTIONS" :key="option.key" class="flex min-h-9 items-center gap-2">
+            <input class="h-4 w-4" type="checkbox" :checked="hotel[option.key]" :disabled="busy" @change="setLogoOption(option.key, ($event.target as HTMLInputElement).checked)" />
+            {{ t(option.label) }}
+          </label>
+          <p class="text-xs text-slate-500">{{ t('siteTab.logoThermalHint') }}</p>
+        </fieldset>
       </div>
     </div>
 

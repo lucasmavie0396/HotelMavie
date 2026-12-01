@@ -243,7 +243,7 @@ export class PrintService {
     }
     if (printer?.connection === PrinterConnection.NETWORK && printer.host) {
       const paper = printer.paperWidth === PaperWidth.A4 ? PaperWidth.MM80 : printer.paperWidth;
-      const bytes = this.tickets.escpos(built.ticket, paper);
+      const bytes = await this.tickets.escpos(built.ticket, paper);
       try {
         await sendRaw(printer.host, printer.port, Buffer.concat(Array.from({ length: printer.copies }, () => bytes)));
       } catch (error) {
@@ -252,7 +252,7 @@ export class PrintService {
       return { status: 'printed' as const, printer: { id: printer.id, name: printer.name } };
     }
     if (printer?.connection === PrinterConnection.LOCAL && printer.localName && printer.paperWidth !== PaperWidth.A4) {
-      const bytes = this.tickets.escpos(built.ticket, printer.paperWidth);
+      const bytes = await this.tickets.escpos(built.ticket, printer.paperWidth);
       return {
         status: 'local' as const,
         printer: { id: printer.id, name: printer.name, localName: printer.localName },

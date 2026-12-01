@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { Hotel, PaperWidth } from '@prisma/client';
 import PDFDocument from 'pdfkit';
+import sharp from 'sharp';
 import { formatCurrency } from '../common/money';
 import { UploadsService } from '../uploads/uploads';
-import { band, COLORS, drawFooter, loadLogo, PROCESSED_BY } from './a4-layout';
+import { band, COLORS, drawFooter, loadLogo, PROCESSED_BY, showsLogo } from './a4-layout';
 
 const PAPER: Record<PaperWidth, { width: number; margin: number; right: number; chars: number }> = {
   MM58: { width: 164.41, margin: 6, right: 52, chars: 32 },
@@ -142,6 +143,9 @@ function wrap(text: string, width: number) {
   return lines;
 }
 
+const LOGO_WIDTH: Record<PaperWidth, number> = { A4: 120, MM80: 110, MM58: 80 };
+const LOGO_DOTS: Record<PaperWidth, { width: number; height: number }> = { A4: { width: 384, height: 200 }, MM80: { width: 384, height: 200 }, MM58: { width: 256, height: 160 } };
+
 @Injectable()
 export class TicketPdfService {
   constructor(private readonly uploads: UploadsService) {}
@@ -150,8 +154,8 @@ export class TicketPdfService {
     const spec = PAPER[paper];
     const a4 = paper === PaperWidth.A4;
     const content = a4 ? ticket.rows.filter((row) => row.kind !== 'text' || row.text !== PROCESSED_BY) : ticket.rows;
-    const logo = a4 && ticket.hotel && !content.some((row) => row.kind === 'image') ? await loadLogo(this.uploads, ticket.hotel) : null;
-    const rows: Row[] = logo ? [{ kind: 'image', data: logo, width: 120 }, { kind: 'space', height: 8 }, ...content] : content;
+    const logo = ticket.hotel && !content.some((row) => row.kind === 'image') ? await loadLogo(this.uploads, ticket.hotel, paper) : null;
+    const rows: Row[] = logo ? [{ kind: 'image', data: logo, width: LOGO_WIDTH[paper] }, { kind: 'space', height: a4 ? 8 : 4 }, ...content] : content;
     const inner = a4 ? A4_COLUMN : spec.width - spec.margin * 2;
     const left = a4 ? (spec.width - inner) / 2 : spec.margin;
     const top = a4 ? 42 : spec.margin;
@@ -189,9 +193,38 @@ export class TicketPdfService {
       doc.end();
     });
   }
-  escpos(ticket: Ticket, paper: PaperWidth = PaperWidth.MM80) {
+  async escpos(ticket: Ticket, paper: PaperWidth = PaperWidth.MM80) {
+    const logo = ticket.hotel && showsLogo(ticket.hotel, paper) ? await this.raster(ticket.hotel.logoFile!, paper).catch(() => null) : null;
+    return this.escposBytes(ticket, paper, logo);
+  }
+
+  async raster(file: string, paper: PaperWidth) {
+    const size = LOGO_DOTS[paper];
+    const { data, info } = await sharp(await this.uploads.readForPdf(file))
+      .flatten({ background: '#ffffff' })
+      .resize({ width: size.width, height: size.height, fit: 'inside', withoutEnlargement: true })
+      .grayscale()
+      .threshold(160)
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const bytesPerRow = Math.ceil(info.width / 8);
+    const bits = Buffer.alloc(bytesPerRow * info.height);
+    for (let y = 0; y < info.height; y++) {
+      for (let x = 0; x < info.width; x++) {
+        if (data[(y * info.width + x) * info.channels] < 128) bits[y * bytesPerRow + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+    return Buffer.concat([
+      Buffer.from([0x1b, 0x61, 1, 0x1d, 0x76, 0x30, 0, bytesPerRow & 0xff, bytesPerRow >> 8, info.height & 0xff, info.height >> 8]),
+      bits,
+      Buffer.from([0x0a]),
+    ]);
+  }
+
+  escposBytes(ticket: Ticket, paper: PaperWidth = PaperWidth.MM80, logo: Buffer | null = null) {
     const width = paper === PaperWidth.MM58 ? 32 : 48;
     const out: number[] = [0x1b, 0x40];
+    if (logo) out.push(...logo);
     const push = (...bytes: number[]) => out.push(...bytes);
     const write = (text: string) => {
       for (const char of plain(text)) out.push(char.charCodeAt(0));

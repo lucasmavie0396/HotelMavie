@@ -25,8 +25,6 @@ export class ReportRenderService {
 
   async ticket(report: Report) {
     const ticket = new Ticket(report.hotel.currency);
-    const logo = await this.logo(report.hotel);
-    if (logo) ticket.image(logo, 80).space(2);
     ticket.header(report.hotel);
     ticket.text(report.title.toUpperCase(), { bold: true, size: 11, align: 'center' });
     ticket.text(report.period, { size: 8, align: 'center' });
@@ -63,7 +61,7 @@ export class ReportRenderService {
   }
 
   private async logo(hotel: Hotel) {
-    if (!hotel.logoFile) return null;
+    if (!hotel.logoFile || !hotel.logoOnA4) return null;
     try {
       return await this.uploads.readForPdf(hotel.logoFile);
     } catch {

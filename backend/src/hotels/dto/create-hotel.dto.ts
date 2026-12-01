@@ -68,6 +68,18 @@ export class CreateHotelDto {
   ticketFooter?: string | null;
 
   @IsOptional()
+  @IsBoolean()
+  logoOnA4?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  logoOnMM80?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  logoOnMM58?: boolean;
+
+  @IsOptional()
   @IsString()
   @MaxLength(5000)
   publicDescription?: string | null;

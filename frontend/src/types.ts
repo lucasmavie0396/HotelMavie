@@ -46,6 +46,9 @@ export interface Hotel {
   country: string;
   ticketFooter: string | null;
   logoFile: string | null;
+  logoOnA4: boolean;
+  logoOnMM80: boolean;
+  logoOnMM58: boolean;
   publicDescription: string | null;
   publicDescriptionEn: string | null;
   depositPercent: string;
