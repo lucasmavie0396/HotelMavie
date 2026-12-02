@@ -17,7 +17,7 @@ test('login do ecra tactil: escolhe o utilizador e entra com o codigo', async ({
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
   await expect(page).toHaveURL(/\/pos$/);
 
-  await page.evaluate(() => localStorage.removeItem('mavie-hgest-session'));
+  await page.evaluate(() => sessionStorage.removeItem('mavie-hgest-session'));
   await page.goto('/login');
   await expect(page.getByRole('heading', { name: 'Quem vai entrar?' })).toBeVisible();
 });

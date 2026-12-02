@@ -3,6 +3,7 @@ import { PrismaClient } from '@prisma/client';
 import { config } from 'dotenv';
 import { execSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -13,19 +14,40 @@ process.env.AT_TIMEZONE ||= Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const source = process.env.UI_TEST_DATABASE_URL ?? process.env.DATABASE_URL;
 if (!source) throw new Error('Define DATABASE_URL ou UI_TEST_DATABASE_URL no backend/.env');
-const url = new URL(source);
-if (!process.env.UI_TEST_DATABASE_URL) url.pathname = `${url.pathname.replace(/^\//, '')}_ui_test`;
-const name = url.pathname.replace(/^\//, '');
+const sqlServer = source.startsWith('sqlserver:');
+const sqlServerName = (value) => /(?:^|;)database=([^;]+)/i.exec(value)?.[1] ?? '';
+const withSqlServerName = (value, database) => value.replace(/((?:^|;)database=)[^;]+/i, `$1${database}`);
+let databaseUrl;
+if (sqlServer) {
+  databaseUrl = process.env.UI_TEST_DATABASE_URL ? source : withSqlServerName(source, `${sqlServerName(source)}_ui_test`);
+} else {
+  const url = new URL(source);
+  if (!process.env.UI_TEST_DATABASE_URL) url.pathname = `${url.pathname.replace(/^\//, '')}_ui_test`;
+  databaseUrl = url.toString();
+}
+const name = sqlServer ? sqlServerName(databaseUrl) : new URL(databaseUrl).pathname.replace(/^\//, '');
 if (!/^[A-Za-z0-9_]+_test$/.test(name)) throw new Error(`Recusado: a base de dados dos testes de interface tem de terminar em _test (${name})`);
 
-const server = new URL(url);
-server.pathname = '/information_schema';
-const admin = new PrismaClient({ datasourceUrl: server.toString() });
-await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS \`${name}\``);
-await admin.$disconnect();
-execSync('npx prisma migrate deploy', { cwd: backend, env: { ...process.env, DATABASE_URL: url.toString(), PRISMA_HIDE_UPDATE_MESSAGE: '1' }, stdio: 'pipe' });
+const Client = sqlServer ? createRequire(join(backend, 'package.json'))('.prisma/client-sqlserver').PrismaClient : PrismaClient;
+if (sqlServer) {
+  const admin = new Client({ datasourceUrl: withSqlServerName(databaseUrl, 'master') });
+  await admin.$executeRawUnsafe(`IF DB_ID(N'${name}') IS NOT NULL BEGIN ALTER DATABASE [${name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${name}]; END`);
+  await admin.$executeRawUnsafe(`CREATE DATABASE [${name}]`);
+  await admin.$disconnect();
+} else {
+  const server = new URL(databaseUrl);
+  server.pathname = '/information_schema';
+  const admin = new Client({ datasourceUrl: server.toString() });
+  await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS \`${name}\``);
+  await admin.$disconnect();
+}
+execSync(`npx prisma migrate deploy${sqlServer ? ' --schema prisma/sqlserver/schema.prisma' : ''}`, {
+  cwd: backend,
+  env: { ...process.env, DATABASE_URL: databaseUrl, PRISMA_HIDE_UPDATE_MESSAGE: '1' },
+  stdio: 'pipe',
+});
 
-const prisma = new PrismaClient({ datasourceUrl: url.toString() });
+const prisma = new Client({ datasourceUrl: databaseUrl });
 const hotel = await prisma.hotel.create({ data: { name: 'Hotel Interface', publicSlug: 'hotel-interface', publicEnabled: true, currency: 'EUR', depositPercent: 0 } });
 const lodging = await prisma.taxRate.create({ data: { hotelId: hotel.id, name: 'Alojamento', rate: 6, atCategory: 'RED' } });
 await prisma.hotel.update({ where: { id: hotel.id }, data: { accommodationTaxRateId: lodging.id } });
@@ -57,7 +79,7 @@ const uploads = join(tmpdir(), 'mavie-ui-test-uploads');
 rmSync(uploads, { recursive: true, force: true });
 mkdirSync(uploads, { recursive: true });
 Object.assign(process.env, {
-  DATABASE_URL: url.toString(),
+  DATABASE_URL: databaseUrl,
   PORT: process.env.UI_TEST_PORT ?? '3100',
   HOST: '127.0.0.1',
   FRONTEND_DIR: process.env.UI_FRONTEND_DIR || resolve(backend, '..', 'frontend', 'dist'),

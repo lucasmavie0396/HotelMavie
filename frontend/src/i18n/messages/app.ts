@@ -77,7 +77,13 @@ export const app = {
       digits: '{n} algarismos introduzidos',
       keypad: 'Teclado numerico',
     },
+    idle: {
+      title: 'Ainda esta ai?',
+      message: 'A sessao termina por inatividade dentro de {s} s.',
+      continue: 'Continuar',
+    },
     login: {
+      idleNotice: 'A sessao terminou por inatividade. Entre outra vez.',
       title: 'Entrar no MAVIE-HGest',
       email: 'Email',
       password: 'Password',
@@ -210,7 +216,13 @@ export const app = {
       digits: '{n} digits entered',
       keypad: 'Number pad',
     },
+    idle: {
+      title: 'Are you still there?',
+      message: 'The session ends for inactivity in {s} s.',
+      continue: 'Continue',
+    },
     login: {
+      idleNotice: 'The session ended because of inactivity. Please sign in again.',
       title: 'Sign in to MAVIE-HGest',
       email: 'Email',
       password: 'Password',

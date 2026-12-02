@@ -142,6 +142,7 @@ function enterKey() {
 <template>
   <div class="relative flex min-h-screen flex-col bg-gradient-to-br from-indigo-800 to-violet-600">
     <LanguageSwitcher class="absolute top-4 right-4 rounded-full bg-white/90 p-1" />
+    <p v-if="route.query.reason === 'idle'" class="absolute top-16 left-1/2 w-max max-w-[90vw] -translate-x-1/2 rounded-full bg-white/95 px-4 py-2 text-center text-sm text-slate-800 shadow" role="status" data-testid="idle-notice">{{ t('login.idleNotice') }}</p>
     <div class="flex flex-1 items-center justify-center px-4 py-6">
     <TouchLogin v-if="touchLogin" @done="afterTouchLogin" @password="useTouch(false)" />
     <form v-else-if="step === 'password'" class="card w-full max-w-sm space-y-4" @submit.prevent="submit">

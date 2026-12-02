@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { api } from '@/services/api';
 import type { AuthUser } from '@/types';
+import { clearActivity, idleExpired, markActivity } from '@/utils/idle';
 
 interface Session {
   accessToken: string;
@@ -13,15 +14,31 @@ const STORAGE_KEY = 'mavie-hgest-session';
 
 function loadSession(): Session | null {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = sessionStorage.getItem(STORAGE_KEY);
     return raw ? (JSON.parse(raw) as Session) : null;
   } catch {
     return null;
   }
 }
 
+function initialSession(): Session | null {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {}
+  const stored = loadSession();
+  if (stored && idleExpired()) {
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+    } catch {}
+    clearActivity();
+    void api.post('/auth/logout', { refreshToken: stored.refreshToken }).catch(() => undefined);
+    return null;
+  }
+  return stored;
+}
+
 export const useAuthStore = defineStore('auth', () => {
-  const session = ref<Session | null>(loadSession());
+  const session = ref<Session | null>(initialSession());
 
   const accessToken = computed(() => session.value?.accessToken ?? null);
   const user = computed(() => session.value?.user ?? null);
@@ -30,12 +47,15 @@ export const useAuthStore = defineStore('auth', () => {
   const isCashier = computed(() => user.value?.role === 'CASHIER');
 
   function setSession(value: Session | null) {
+    const fresh = !session.value;
     session.value = value;
     try {
       if (value) {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(value));
+        if (fresh) markActivity();
       } else {
-        localStorage.removeItem(STORAGE_KEY);
+        sessionStorage.removeItem(STORAGE_KEY);
+        clearActivity();
       }
     } catch {}
   }
@@ -104,13 +124,6 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  if (typeof window !== 'undefined') {
-    window.addEventListener('storage', (event) => {
-      if (event.key === STORAGE_KEY) {
-        session.value = event.newValue ? (JSON.parse(event.newValue) as Session) : null;
-      }
-    });
-  }
 
   async function logout() {
     await api.post('/auth/logout', { refreshToken: session.value?.refreshToken }).catch(() => undefined);

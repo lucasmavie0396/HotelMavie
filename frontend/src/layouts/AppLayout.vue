@@ -7,6 +7,7 @@ import NotificationsBell from '@/components/NotificationsBell.vue';
 import PdfPreviewDialog from '@/components/PdfPreviewDialog.vue';
 import ScreenKeyboard from '@/components/ScreenKeyboard.vue';
 import TouchDialog from '@/components/TouchDialog.vue';
+import IdleGuard from '@/components/IdleGuard.vue';
 import { useAuthStore } from '@/stores/auth';
 import { setPageIdentity } from '@/services/favicon';
 import { fileUrl } from '@/services/files';
@@ -209,6 +210,7 @@ async function logout() {
     </div>
     <PdfPreviewDialog />
     <TouchDialog />
+    <IdleGuard />
     <ScreenKeyboard />
   </div>
 </template>
