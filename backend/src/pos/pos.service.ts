@@ -298,6 +298,15 @@ export class PosService {
     const unitPrice = Prisma.Decimal.max(chosen.reduce((sum, option) => sum.add(option.priceDelta), new Prisma.Decimal(product.price)), 0);
     const description = chosen.length ? `${product.name} (${chosen.map((option) => option.name).join(', ')})`.slice(0, 120) : product.name;
     return this.prisma.$transaction(async (tx) => {
+      await this.lockOrder(tx, orderId);
+      if (!chosen.length && !dto.notes) {
+        const line = await tx.orderItem.findFirst({ where: { orderId, productId: product.id, sentAt: null, voidedAt: null, notes: null, unitPrice, options: { none: {} } }, orderBy: { id: 'asc' } });
+        if (line) {
+          const quantity = new Prisma.Decimal(line.quantity).add(dto.quantity);
+          await tx.orderItem.update({ where: { id: line.id }, data: { quantity, total: toMoney(quantity.mul(line.unitPrice)) } });
+          return this.recalculate(tx, orderId);
+        }
+      }
       await tx.orderItem.create({
         data: {
           orderId,
@@ -335,6 +344,7 @@ export class PosService {
       throw new NotFoundException('Linha nao encontrada');
     }
     return this.prisma.$transaction(async (tx) => {
+      await this.lockOrder(tx, orderId);
       const { count } = await tx.orderItem.updateMany({
         where: { id: itemId, orderId, sentAt: null, voidedAt: null },
         data: { quantity, total: toMoney(new Prisma.Decimal(quantity).mul(item.unitPrice)) },
@@ -356,6 +366,7 @@ export class PosService {
       throw new ConflictException('Esta linha ja foi enviada para preparacao: tem de ser anulada');
     }
     return this.prisma.$transaction(async (tx) => {
+      await this.lockOrder(tx, orderId);
       await tx.orderItem.delete({ where: { id: itemId } });
       return this.recalculate(tx, orderId);
     });
@@ -367,6 +378,7 @@ export class PosService {
       throw new ForbiddenException('So um gestor pode anular linhas enviadas para preparacao');
     }
     return this.prisma.$transaction(async (tx) => {
+      await this.lockOrder(tx, order.id);
       const { count } = await tx.orderItem.updateMany({
         where: { id: itemId, orderId: order.id, voidedAt: null },
         data: { voidedAt: new Date(), voidReason: reason, voidedById: user.sub },
@@ -822,6 +834,13 @@ export class PosService {
         orderId,
         createdById,
       });
+    }
+  }
+
+  private async lockOrder(tx: Prisma.TransactionClient, orderId: number) {
+    const [row] = await tx.$queryRaw<{ status: OrderStatus }[]>`SELECT status FROM orders ${lockHint()} WHERE id = ${orderId} ${forUpdate()}`;
+    if (!row || row.status !== OrderStatus.OPEN) {
+      throw new ConflictException('Este pedido ja nao esta aberto');
     }
   }
 

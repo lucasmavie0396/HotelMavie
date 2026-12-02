@@ -92,6 +92,26 @@ describe('Pedidos a cozinha e bar, anulacoes e taloes', () => {
     expect((await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId } })).total.toString()).toBe('19.5');
   });
 
+  it('toques rapidos no mesmo produto somam na mesma linha sem perder quantidades nem bloquear', async () => {
+    const { beer, dish, orderId } = await setup();
+    await Promise.all(Array.from({ length: 8 }, () => add(orderId, beer, 1)));
+    const merged = await ctx.prisma.orderItem.findMany({ where: { orderId } });
+    expect(merged).toHaveLength(1);
+    expect(merged[0].quantity.toString()).toBe('8');
+    expect((await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId } })).total.toString()).toBe('20');
+
+    await add(orderId, beer, 1, 'sem gelo');
+    await Promise.all([
+      ...Array.from({ length: 4 }, (_, index) => ctx.http().patch(`/api/orders/${orderId}/items/${merged[0].id}`).set(auth).send({ quantity: index + 2 }).expect(200)),
+      ...Array.from({ length: 4 }, () => add(orderId, dish, 1)),
+    ]);
+    const lines = await ctx.prisma.orderItem.findMany({ where: { orderId }, orderBy: { id: 'asc' } });
+    expect(lines).toHaveLength(3);
+    expect(lines[2].quantity.toString()).toBe('4');
+    const total = lines.reduce((sum, line) => sum + Number(line.total), 0);
+    expect(Number((await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId } })).total)).toBeCloseTo(total, 2);
+  });
+
   it('linhas enviadas so se anulam com motivo e por gestor, e saem do total, da fatura e do stock', async () => {
     const { hotel, beer, dish, warehouse, orderId } = await setup();
     await add(orderId, dish, 1);

@@ -267,12 +267,7 @@ function addWithOptions(options: number[]) {
 }
 
 const addPlain = (product: Product) =>
-  run(async () => {
-    const order = current.value!;
-    const line = order.items.find((item) => item.productId === product.id && !item.sentAt && !item.voidedAt && !item.notes && !item.options?.length);
-    if (line) return (await api.patch<Order>(`/orders/${order.id}/items/${line.id}`, { quantity: Number(line.quantity) + 1 })).data;
-    return (await api.post<Order>(`/orders/${order.id}/items`, { productId: product.id, quantity: 1 })).data;
-  });
+  run(async () => (await api.post<Order>(`/orders/${current.value!.id}/items`, { productId: product.id, quantity: 1 })).data);
 
 const changeQuantity = (item: OrderItem, delta: number) => {
   const next = Number(item.quantity) + delta;

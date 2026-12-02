@@ -52,15 +52,14 @@ test('restaurante a 1024x768 com toque: mesas, produtos, quantidades, nota e tec
 
   const bitoque = page.getByTestId('pos-products').getByRole('button', { name: /Bitoque/ });
   await tall(bitoque);
-  await bitoque.click();
-  await bitoque.click();
+  await Promise.all(Array.from({ length: 4 }, () => bitoque.dispatchEvent('click')));
   await expect(order.locator('li')).toHaveCount(1);
-  await expect(order.locator('li').first()).toContainText('2');
+  await expect(order.locator('li').first().locator('span.tabular-nums').last()).toHaveText('4');
   await order.getByRole('button', { name: 'Aumentar Bitoque' }).click();
-  await expect(order.locator('li').first().locator('span.tabular-nums').last()).toHaveText('3');
+  await expect(order.locator('li').first().locator('span.tabular-nums').last()).toHaveText('5');
   await tall(order.getByRole('button', { name: 'Diminuir Bitoque' }));
   await order.getByRole('button', { name: 'Diminuir Bitoque' }).click();
-  await expect(order.locator('li').first().locator('span.tabular-nums').last()).toHaveText('2');
+  await expect(order.locator('li').first().locator('span.tabular-nums').last()).toHaveText('4');
   await tall(order.getByRole('button', { name: /^Enviar/ }));
 
   await order.getByRole('button', { name: 'nota' }).click();
