@@ -604,9 +604,13 @@ model ProductCategory {
   warehouseId Int?
   warehouse   Warehouse?  @relation(fields: [warehouseId], references: [id], onDelete: SetNull, onUpdate: NoAction)
   sortOrder   Int         @default(0)
+  parentId    Int?
+  parent      ProductCategory?  @relation("CategoryChildren", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children    ProductCategory[] @relation("CategoryChildren")
   products    Product[]
 
-  @@unique([hotelId, name])
+  @@unique([hotelId, parentId, name])
+  @@index([parentId])
   @@map("product_categories")
 }
 

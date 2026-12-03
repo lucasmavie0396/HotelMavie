@@ -12,6 +12,7 @@ import { fileUrl } from '@/services/files';
 import { useAuthStore } from '@/stores/auth';
 import { useHotelsStore } from '@/stores/hotels';
 import type { Outlet, PrepStation, Printer, Product, ProductCategory, TaxRate, Warehouse } from '@/types';
+import { categoryLabel, categoryTree } from '@/utils/categories';
 import { formatMoney } from '@/utils/format';
 
 const auth = useAuthStore();
@@ -42,7 +43,10 @@ function emptyProduct() {
 }
 
 const form = reactive(emptyProduct());
-const category = reactive({ name: '', outlet: '' as Outlet | '', prepStation: 'KITCHEN' as PrepStation, printerId: 0, warehouseId: 0 });
+const category = reactive({ name: '', parentId: 0, outlet: '' as Outlet | '', prepStation: 'KITCHEN' as PrepStation, printerId: 0, warehouseId: 0 });
+const tree = computed(() => categoryTree(categories.value));
+const parentOptions = computed(() => categories.value.filter((item) => !item.parentId && item.id !== editingCategoryId.value));
+const editingHasChildren = computed(() => editingCategoryId.value !== null && categories.value.some((item) => item.parentId === editingCategoryId.value));
 const printers = ref<Printer[]>([]);
 const warehouses = ref<Warehouse[]>([]);
 const warehouseName = (id: number | null) => warehouses.value.find((warehouse) => warehouse.id === id)?.name;
@@ -147,18 +151,19 @@ async function loadNextSku() {
 
 function editCategory(item: ProductCategory) {
   editingCategoryId.value = item.id;
-  Object.assign(category, { name: item.name, outlet: item.outlet ?? '', prepStation: item.prepStation, printerId: item.printerId ?? 0, warehouseId: item.warehouseId ?? 0 });
+  Object.assign(category, { name: item.name, parentId: item.parentId ?? 0, outlet: item.outlet ?? '', prepStation: item.prepStation, printerId: item.printerId ?? 0, warehouseId: item.warehouseId ?? 0 });
 }
 
 function resetCategory() {
   editingCategoryId.value = null;
-  Object.assign(category, { name: '', outlet: '', prepStation: 'KITCHEN', printerId: 0, warehouseId: 0 });
+  Object.assign(category, { name: '', parentId: 0, outlet: '', prepStation: 'KITCHEN', printerId: 0, warehouseId: 0 });
 }
 
 const saveCategory = () =>
   run(async () => {
     const payload = {
       name: category.name,
+      parentId: category.parentId || null,
       outlet: category.outlet || null,
       prepStation: category.prepStation,
       printerId: category.printerId || null,
@@ -200,7 +205,10 @@ onMounted(load);
         </div>
         <select v-model.number="form.categoryId" class="input">
           <option :value="0">{{ t('products.noCategory') }}</option>
-          <option v-for="item in categories" :key="item.id" :value="item.id">{{ item.name }}</option>
+          <template v-for="node in tree" :key="node.category.id">
+            <option :value="node.category.id">{{ node.category.name }}</option>
+            <option v-for="child in node.children" :key="child.id" :value="child.id">{{ node.category.name }} › {{ child.name }}</option>
+          </template>
         </select>
         <select v-model.number="form.taxRateId" class="input">
           <option :value="0">{{ t('folio.noVat') }}</option>
@@ -230,20 +238,25 @@ onMounted(load);
         <form class="grid grid-cols-2 gap-2" :class="editingCategoryId ? 'rounded-xl bg-indigo-50 p-2 ring-1 ring-indigo-200' : ''" @submit.prevent="saveCategory">
           <p v-if="editingCategoryId" class="col-span-2 text-xs font-semibold text-indigo-700">{{ t('products.editingCategory') }}</p>
           <input v-model="category.name" class="input col-span-2" :placeholder="editingCategoryId ? t('products.categoryName') : t('products.newCategory')" required />
-          <select v-model="category.outlet" class="input" :aria-label="t('products.whereSold')">
+          <select v-model.number="category.parentId" class="input col-span-2" :aria-label="t('products.parentCategory')" :disabled="editingHasChildren">
+            <option :value="0">{{ t('products.topLevel') }}</option>
+            <option v-for="item in parentOptions" :key="item.id" :value="item.id">{{ t('products.subcategoryOf', { name: item.name }) }}</option>
+          </select>
+          <p v-if="category.parentId" class="col-span-2 text-xs text-slate-500">{{ t('products.inheritsParent') }}</p>
+          <select v-if="!category.parentId" v-model="category.outlet" class="input" :aria-label="t('products.whereSold')">
             <option value="">{{ t('products.both') }}</option>
             <option value="RESTAURANT">{{ t('products.restaurantOnly') }}</option>
             <option value="BAR">{{ t('products.barOnly') }}</option>
           </select>
-          <select v-model="category.prepStation" class="input" :aria-label="t('products.whereMade')">
+          <select v-if="!category.parentId" v-model="category.prepStation" class="input" :aria-label="t('products.whereMade')">
             <option v-for="(label, value) in STATION_LABELS" :key="value" :value="value">{{ t('products.prepares', { station: label }) }}</option>
           </select>
           <select v-model.number="category.printerId" class="input col-span-2" :aria-label="t('products.printer')">
-            <option :value="0">{{ t('products.mainPrinter') }}</option>
+            <option :value="0">{{ category.parentId ? t('products.sameAsParent') : t('products.mainPrinter') }}</option>
             <option v-for="printer in printers.filter((p) => p.active)" :key="printer.id" :value="printer.id">{{ t('products.printOn', { name: printer.name }) }}</option>
           </select>
           <select v-model.number="category.warehouseId" class="input col-span-2" :aria-label="t('products.warehouse')">
-            <option :value="0">{{ t('products.mainWarehouse') }}</option>
+            <option :value="0">{{ category.parentId ? t('products.sameAsParent') : t('products.mainWarehouse') }}</option>
             <option v-for="warehouse in warehouses" :key="warehouse.id" :value="warehouse.id">{{ t('products.deductFrom', { name: warehouse.name }) }}</option>
           </select>
           <button v-if="editingCategoryId" class="btn-secondary" type="button" @click="resetCategory">{{ t('common.cancel') }}</button>
@@ -252,17 +265,25 @@ onMounted(load);
           </button>
         </form>
         <ul class="divide-y divide-slate-100 text-sm">
-          <li v-for="item in categories" :key="item.id" class="flex items-start justify-between gap-2 py-2" :class="editingCategoryId === item.id ? 'text-indigo-700' : ''">
-            <span class="min-w-0">
-              <span class="block font-medium">{{ item.name }}</span>
-              <span class="block text-xs text-slate-500">
-                {{ item.outlet ? t(`labels.outlet.${item.outlet}`) : t('products.bothShort') }} · {{ STATION_LABELS[item.prepStation] }}
-                · {{ item.printerId ? printerName(item.printerId) ?? t('products.printerInactive') : t('products.mainPrinterShort') }}
-                · {{ warehouseName(item.warehouseId) ?? t('products.mainWarehouseShort') }}
+          <template v-for="node in tree" :key="node.category.id">
+            <li
+              v-for="item in [node.category, ...node.children]"
+              :key="item.id"
+              class="flex items-start justify-between gap-2 py-2"
+              :class="[editingCategoryId === item.id ? 'text-indigo-700' : '', item.parentId ? 'pl-5' : '']"
+              :data-testid="item.parentId ? 'subcategory-row' : 'category-row'"
+            >
+              <span class="min-w-0">
+                <span class="block font-medium"><span v-if="item.parentId" class="text-slate-400">↳ </span>{{ item.name }}</span>
+                <span class="block text-xs text-slate-500">
+                  {{ item.outlet ? t(`labels.outlet.${item.outlet}`) : t('products.bothShort') }} · {{ STATION_LABELS[item.prepStation] }}
+                  · {{ item.printerId ? printerName(item.printerId) ?? t('products.printerInactive') : item.parentId ? t('products.sameAsParent') : t('products.mainPrinterShort') }}
+                  · {{ item.warehouseId ? warehouseName(item.warehouseId) : item.parentId ? t('products.sameAsParent') : t('products.mainWarehouseShort') }}
+                </span>
               </span>
-            </span>
-            <button class="shrink-0 text-xs text-indigo-600 hover:underline" type="button" @click="editCategory(item)">{{ t('common.edit') }}</button>
-          </li>
+              <button class="shrink-0 text-xs text-indigo-600 hover:underline" type="button" @click="editCategory(item)">{{ t('common.edit') }}</button>
+            </li>
+          </template>
         </ul>
       </div>
     </div>
@@ -294,7 +315,7 @@ onMounted(load);
                 </span>
               </span>
             </td>
-            <td class="px-4 py-3">{{ product.category?.name ?? '-' }}</td>
+            <td class="px-4 py-3">{{ categoryLabel(product.category, '-') }}</td>
             <td class="px-4 py-3 text-right">{{ formatMoney(product.price, hotels.currency) }}</td>
             <td class="px-4 py-3 text-right">{{ formatMoney(product.cost, hotels.currency) }}</td>
             <td class="px-4 py-3">{{ product.trackStock ? t('products.stockYes', { min: Number(product.minStock), unit: product.unit }) : t('common.no') }}</td>

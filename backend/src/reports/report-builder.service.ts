@@ -32,6 +32,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { Report, ReportDefinition, ReportSection } from './report-model';
 import { ExtraReports } from './report-extra';
 import { reportPeriod, SOLD_STATUSES, summaryData } from './report-summary';
+import { categoryName, categoryWithParent } from '../catalog/categories';
 
 export class ReportParamsDto extends HotelQueryDto {
   @IsOptional()
@@ -800,7 +801,7 @@ export class ReportBuilderService {
         product: {
           select: {
             cost: true,
-            category: { select: { name: true } },
+            category: categoryWithParent,
             recipeItems: { select: { quantity: true, ingredient: { select: { cost: true } } } },
           },
         },
@@ -815,7 +816,7 @@ export class ReportBuilderService {
         : new Prisma.Decimal(item.product.cost);
       const row = byProduct.get(item.productId) ?? {
         name: item.description,
-        category: item.product.category?.name ?? 'Sem categoria',
+        category: categoryName(item.product.category, 'Sem categoria'),
         quantity: new Prisma.Decimal(0),
         net: new Prisma.Decimal(0),
         cost: new Prisma.Decimal(0),
@@ -2180,7 +2181,7 @@ export class ReportBuilderService {
     const [orders, voided] = await Promise.all([
       this.prisma.order.findMany({
         where: { hotelId: hotel.id, status: OrderStatus.CLOSED, closedAt: window },
-        include: { items: { where: { voidedAt: null }, include: { product: { select: { category: { select: { name: true } } } } } } },
+        include: { items: { where: { voidedAt: null }, include: { product: { select: { category: categoryWithParent } } } } },
       }),
       this.prisma.orderItem.findMany({
         where: { order: { hotelId: hotel.id }, voidedAt: window },
@@ -2193,7 +2194,7 @@ export class ReportBuilderService {
     const byProduct = new Map<string, { category: string; quantity: Prisma.Decimal; total: Prisma.Decimal }>();
     const byCategory = new Map<string, { quantity: Prisma.Decimal; total: Prisma.Decimal }>();
     for (const item of items) {
-      const category = item.product.category?.name ?? 'Sem categoria';
+      const category = categoryName(item.product.category, 'Sem categoria');
       const product = byProduct.get(item.description) ?? { category, quantity: new Prisma.Decimal(0), total: new Prisma.Decimal(0) };
       byProduct.set(item.description, { category, quantity: product.quantity.add(item.quantity), total: product.total.add(item.total) });
       const group = byCategory.get(category) ?? { quantity: new Prisma.Decimal(0), total: new Prisma.Decimal(0) };
@@ -2276,7 +2277,7 @@ export class ReportBuilderService {
     }
     const levels = await this.prisma.stockLevel.findMany({
       where: { warehouseId: chosen ? chosen.id : { in: warehouses.map((warehouse) => warehouse.id) }, product: { trackStock: true } },
-      include: { product: { include: { category: { select: { name: true } } } }, warehouse: { select: { name: true } } },
+      include: { product: { include: { category: categoryWithParent } }, warehouse: { select: { name: true } } },
       orderBy: [{ product: { name: 'asc' } }],
     });
     const value = (level: (typeof levels)[number]) => toMoney(level.quantity.mul(level.product.cost));
@@ -2284,7 +2285,7 @@ export class ReportBuilderService {
     const low = levels.filter((level) => level.quantity.lessThan(level.product.minStock));
     const row = (level: (typeof levels)[number]) => [
       level.product.name,
-      level.product.category?.name ?? '-',
+      categoryName(level.product.category, '-'),
       level.warehouse.name,
       `${qty(level.quantity)} ${level.product.unit}`,
       qty(level.product.minStock),
@@ -2587,7 +2588,7 @@ export class ReportBuilderService {
       (
         await this.prisma.product.findMany({
           where: { id: { in: productIds } },
-          select: { id: true, name: true, unit: true, category: { select: { name: true, sortOrder: true } } },
+          select: { id: true, name: true, unit: true, category: { select: { name: true, sortOrder: true, parent: { select: { name: true } } } } },
         })
       ).map((product) => [product.id, product]),
     );
@@ -2596,7 +2597,7 @@ export class ReportBuilderService {
     for (const invoice of invoices) {
       for (const line of invoice.lines) {
         const product = products.get(Number(/^P(\d+)$/.exec(line.productCode)?.[1]));
-        const category = product ? (product.category?.name ?? 'Sem categoria') : (SERVICE_CATEGORIES[line.productCode] ?? 'Outros');
+        const category = product ? categoryName(product.category, 'Sem categoria') : (SERVICE_CATEGORIES[line.productCode] ?? 'Outros');
         const order = product ? (product.category?.sortOrder ?? 9999) : -1;
         const name = product ? product.name : line.productCode === 'ALOJ' || line.productCode === 'ACCOMMODATION' ? 'Alojamento (noites)' : line.description;
         const key = product ? `P${product.id}` : `${category}|${name}`;

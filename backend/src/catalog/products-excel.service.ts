@@ -24,6 +24,7 @@ const C = {
   sku: 'Codigo',
   name: 'Nome',
   category: 'Categoria',
+  subcategory: 'Subcategoria',
   unit: 'Unidade',
   price: 'Preco de venda',
   cost: 'Custo',
@@ -44,6 +45,7 @@ export interface ImportRow {
   sku: string;
   name: string;
   category: string;
+  subcategory: string;
   action: 'CREATE' | 'UPDATE';
   errors: string[];
 }
@@ -64,6 +66,13 @@ interface ParsedRow extends ImportRow {
   };
   existingId: number | null;
 }
+
+interface NewCategory {
+  name: string;
+  parent: string | null;
+}
+
+const categoryLabel = (entry: NewCategory) => (entry.parent ? `${entry.parent} > ${entry.name}` : entry.name);
 
 function text(value: ExcelJS.CellValue): string {
   if (value === null || value === undefined) return '';
@@ -117,7 +126,7 @@ export class ProductsExcelService {
     const hotelId = this.hotel(user, hotelIdParam);
     const products = await this.prisma.product.findMany({
       where: { hotelId },
-      include: { category: { select: { name: true } }, taxRate: { select: { rate: true } }, stockLevels: { select: { quantity: true } } },
+      include: { category: { select: { name: true, parent: { select: { name: true } } } }, taxRate: { select: { rate: true } }, stockLevels: { select: { quantity: true } } },
       orderBy: [{ category: { name: 'asc' } }, { name: 'asc' }],
     });
     const workbook = this.workbook();
@@ -126,7 +135,8 @@ export class ProductsExcelService {
       sheet.addRow([
         product.sku ?? '',
         product.name,
-        product.category?.name ?? '',
+        product.category?.parent?.name ?? product.category?.name ?? '',
+        product.category?.parent ? product.category.name : '',
         product.unit,
         Number(product.price),
         Number(product.cost),
@@ -146,13 +156,14 @@ export class ProductsExcelService {
   async template() {
     const workbook = this.workbook();
     const sheet = this.productsSheet(workbook, COLUMNS);
-    sheet.addRow(['', 'Agua 0,5 L', 'Bebidas', 'un', 50, 20, 16, 'Sim', 'Sim', 'Sim', 24, 48, '', 'Sim']);
+    sheet.addRow(['', 'Agua 0,5 L', 'Bebidas', 'Aguas', 'un', 50, 20, 16, 'Sim', 'Sim', 'Sim', 24, 48, '', 'Sim']);
     const help = workbook.addWorksheet('Instrucoes');
     help.columns = [{ width: 24 }, { width: 100 }];
     const lines: [string, string][] = [
       [C.sku, 'Opcional. Se ja existir um produto com este codigo, e atualizado; se vazio ou novo, o produto e criado (sem codigo, o sistema numera).'],
       [C.name, 'Obrigatorio.'],
       [C.category, 'Opcional. Se a categoria nao existir, e criada (vai para a cozinha).'],
+      [C.subcategory, 'Opcional. Subcategoria dentro da Categoria (ex.: Bebidas > Aguas); exige a Categoria. Se nao existir, e criada com o ponto de venda e o posto da categoria.'],
       [C.unit, 'Opcional (un por omissao). Ex.: un, kg, l, garrafa.'],
       [C.price, 'Obrigatorio. Preco com IVA incluido. Use virgula ou ponto para as casas decimais.'],
       [C.cost, 'Opcional. Custo sem IVA.'],
@@ -176,7 +187,7 @@ export class ProductsExcelService {
 
   async apply(dto: ProductImportDto, user: JwtPayload) {
     const hotelId = this.hotel(user, dto.hotelId);
-    const { rows, newCategories } = await this.parse(hotelId, dto.file);
+    const { rows, newCategories, newEntries } = await this.parse(hotelId, dto.file);
     const summary = this.summary(rows, newCategories);
     if (summary.withErrors) {
       throw new BadRequestException(`O ficheiro tem ${summary.withErrors} linha(s) com erros: nada foi importado`);
@@ -185,16 +196,23 @@ export class ProductsExcelService {
     let updated = 0;
     await this.prisma.$transaction(
       async (tx) => {
-        const categories = new Map((await tx.productCategory.findMany({ where: { hotelId } })).map((category) => [key(category.name), category.id]));
-        for (const name of newCategories) {
-          const category = await tx.productCategory.create({ data: { hotelId, name } });
-          categories.set(key(name), category.id);
+        const existing = await tx.productCategory.findMany({ where: { hotelId } });
+        const tops = new Map(existing.filter((category) => !category.parentId).map((category) => [key(category.name), category]));
+        const subs = new Map(existing.filter((category) => category.parentId).map((category) => [`${category.parentId}/${key(category.name)}`, category.id]));
+        for (const entry of newEntries.filter((item) => !item.parent)) {
+          tops.set(key(entry.name), await tx.productCategory.create({ data: { hotelId, name: entry.name } }));
+        }
+        for (const entry of newEntries.filter((item) => item.parent)) {
+          const parent = tops.get(key(entry.parent!))!;
+          const category = await tx.productCategory.create({ data: { hotelId, name: entry.name, parentId: parent.id, outlet: parent.outlet, prepStation: parent.prepStation } });
+          subs.set(`${parent.id}/${key(entry.name)}`, category.id);
         }
         const skus = await tx.product.findMany({ where: { hotelId, sku: { not: null } }, select: { sku: true } });
         let next = skus.reduce((max, product) => (/^\d+$/.test(product.sku ?? '') ? Math.max(max, Number(product.sku)) : max), 0);
         const main = await tx.warehouse.findFirst({ where: { hotelId, isDefault: true, active: true } });
         for (const row of rows) {
-          const categoryId = row.category ? categories.get(key(row.category))! : undefined;
+          const top = row.category ? tops.get(key(row.category))! : undefined;
+          const categoryId = top && row.subcategory ? subs.get(`${top.id}/${key(row.subcategory)}`)! : top?.id;
           const fields = {
             name: row.name,
             unit: row.data.unit,
@@ -252,7 +270,7 @@ export class ProductsExcelService {
       toCreate: rows.filter((row) => row.action === 'CREATE').length,
       toUpdate: rows.filter((row) => row.action === 'UPDATE').length,
       newCategories,
-      rows: rows.map(({ line, sku, name, category, action, errors }) => ({ line, sku, name, category, action, errors })),
+      rows: rows.map(({ line, sku, name, category, subcategory, action, errors }) => ({ line, sku, name, category, subcategory, action, errors })),
     };
   }
 
@@ -273,13 +291,14 @@ export class ProductsExcelService {
     }
     const [products, categories, taxRates, warehouses] = [
       await this.prisma.product.findMany({ where: { hotelId }, select: { id: true, sku: true } }),
-      await this.prisma.productCategory.findMany({ where: { hotelId }, select: { name: true } }),
+      await this.prisma.productCategory.findMany({ where: { hotelId }, select: { name: true, parent: { select: { name: true } } } }),
       await this.prisma.taxRate.findMany({ where: { hotelId, active: true }, select: { id: true, rate: true } }),
       await this.prisma.warehouse.findMany({ where: { hotelId, active: true }, select: { id: true, name: true } }),
     ];
     const bySku = new Map(products.filter((product) => product.sku).map((product) => [key(product.sku!), product.id]));
-    const knownCategories = new Set(categories.map((category) => key(category.name)));
-    const newCategories = new Map<string, string>();
+    const knownCategories = new Set(categories.map((category) => (category.parent ? `${key(category.parent.name)}/${key(category.name)}` : key(category.name))));
+    const topNames = new Map(categories.filter((category) => !category.parent).map((category) => [key(category.name), category.name]));
+    const newCategories = new Map<string, NewCategory>();
     const seenSkus = new Set<string>();
     const rows: ParsedRow[] = [];
     const last = sheet.actualRowCount;
@@ -297,15 +316,20 @@ export class ProductsExcelService {
       const sku = value(C.sku);
       const name = value(C.name);
       const category = value(C.category);
+      const subcategory = value(C.subcategory);
       if (!name) errors.push('Indique o nome');
       if (name.length > 120) errors.push('Nome com mais de 120 caracteres');
       if (sku.length > 40) errors.push('Codigo com mais de 40 caracteres');
       if (category.length > 80) errors.push('Categoria com mais de 80 caracteres');
+      if (subcategory.length > 80) errors.push('Subcategoria com mais de 80 caracteres');
+      if (subcategory && !category) errors.push('Indique a Categoria da subcategoria');
       if (sku) {
         if (seenSkus.has(key(sku))) errors.push(`Codigo ${sku} repetido no ficheiro`);
         seenSkus.add(key(sku));
       }
-      if (category && !knownCategories.has(key(category)) && !newCategories.has(key(category))) newCategories.set(key(category), category);
+      if (category && !knownCategories.has(key(category)) && !newCategories.has(key(category))) newCategories.set(key(category), { name: category, parent: null });
+      const subKey = `${key(category)}/${key(subcategory)}`;
+      if (category && subcategory && !knownCategories.has(subKey) && !newCategories.has(subKey)) newCategories.set(subKey, { name: subcategory, parent: topNames.get(key(category)) ?? newCategories.get(key(category))?.name ?? category });
       const tax = value(C.tax);
       let taxRateId: number | null = null;
       if (tax) {
@@ -331,6 +355,7 @@ export class ProductsExcelService {
         sku,
         name,
         category,
+        subcategory,
         action: existingId ? 'UPDATE' : 'CREATE',
         errors,
         existingId,
@@ -351,7 +376,8 @@ export class ProductsExcelService {
     }
     if (!rows.length && last <= 1) throw new BadRequestException('O ficheiro nao tem produtos');
     if (!rows.length) throw new BadRequestException('O ficheiro nao tem produtos');
-    return { rows, newCategories: [...newCategories.values()] };
+    const newEntries = [...newCategories.values()];
+    return { rows, newEntries, newCategories: newEntries.map(categoryLabel) };
   }
 
   private workbook() {

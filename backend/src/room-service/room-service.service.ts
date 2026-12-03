@@ -323,13 +323,13 @@ export class RoomServiceService {
         price: true,
         imageFile: true,
         categoryId: true,
-        category: { select: { id: true, name: true, outlet: true, sortOrder: true } },
+        category: { select: { id: true, name: true, outlet: true, sortOrder: true, parent: { select: { id: true, name: true, sortOrder: true } } } },
       },
       orderBy: { name: 'asc' },
     });
     return products.map(({ category, ...product }) => ({
       ...product,
-      category: category ? { id: category.id, name: category.name, sortOrder: category.sortOrder } : null,
+      category: category ? { id: category.id, name: category.name, sortOrder: category.sortOrder, parent: category.parent } : null,
       outlets: category?.outlet ? [category.outlet] : [Outlet.RESTAURANT, Outlet.BAR],
     }));
   }

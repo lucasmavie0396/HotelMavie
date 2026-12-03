@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, ParseIntPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { Prisma, UserRole } from '@prisma/client';
 import { AuditService } from '../audit/audit';
 import { JwtPayload } from '../auth/jwt-payload';
@@ -38,7 +38,9 @@ export class CatalogController {
     const scoped = this.requireHotel(user, hotelId);
     await this.assertPrinter(scoped, data.printerId);
     await this.assertWarehouse(scoped, data.warehouseId);
-    return this.prisma.productCategory.create({ data: { ...data, hotelId: scoped } });
+    const parent = await this.categoryParent(scoped, data.parentId);
+    await this.assertCategoryName(scoped, parent?.id ?? null, data.name);
+    return this.prisma.productCategory.create({ data: { ...data, ...(parent ? { outlet: parent.outlet, prepStation: parent.prepStation } : {}), hotelId: scoped } });
   }
 
   @Roles(UserRole.ADMIN, UserRole.MANAGER)
@@ -50,7 +52,25 @@ export class CatalogController {
     }
     await this.assertPrinter(category.hotelId, dto.printerId);
     await this.assertWarehouse(category.hotelId, dto.warehouseId);
-    return this.prisma.productCategory.update({ where: { id }, data: dto });
+    const parentId = dto.parentId === undefined ? category.parentId : dto.parentId;
+    if (parentId === id) {
+      throw new BadRequestException('Uma categoria nao pode ser subcategoria de si propria');
+    }
+    if (parentId && (await this.prisma.productCategory.count({ where: { parentId: id } }))) {
+      throw new BadRequestException('Esta categoria tem subcategorias: nao pode passar a subcategoria');
+    }
+    const parent = await this.categoryParent(category.hotelId, parentId);
+    if (dto.name !== undefined || dto.parentId !== undefined) {
+      await this.assertCategoryName(category.hotelId, parent?.id ?? null, dto.name ?? category.name, id);
+    }
+    const data = parent ? { ...dto, outlet: parent.outlet, prepStation: parent.prepStation } : dto;
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.productCategory.update({ where: { id }, data });
+      if (!parent) {
+        await tx.productCategory.updateMany({ where: { parentId: id }, data: { outlet: updated.outlet, prepStation: updated.prepStation } });
+      }
+      return updated;
+    });
   }
 
   @SalesAccess()
@@ -60,12 +80,14 @@ export class CatalogController {
     return this.prisma.product.findMany({
       where: {
         hotelId: resolveHotelScope(user, query.hotelId),
-        categoryId: query.categoryId,
         sellable: query.sellable,
-        ...(query.outlet ? { OR: [{ category: { outlet: query.outlet } }, { category: { outlet: null } }, { categoryId: null }] } : {}),
-        ...(q ? { AND: [{ OR: [{ name: { contains: q } }, { sku: { contains: q } }] }] } : {}),
+        AND: [
+          ...(query.categoryId ? [{ OR: [{ categoryId: query.categoryId }, { category: { parentId: query.categoryId } }] }] : []),
+          ...(query.outlet ? [{ OR: [{ category: { outlet: query.outlet } }, { category: { outlet: null } }, { categoryId: null }] }] : []),
+          ...(q ? [{ OR: [{ name: { contains: q } }, { sku: { contains: q } }] }] : []),
+        ],
       },
-      include: { category: { select: { id: true, name: true, outlet: true } }, optionGroups: { where: { active: true, options: { some: { active: true } } }, select: { id: true, required: true } } },
+      include: { category: { select: { id: true, name: true, outlet: true, parentId: true, parent: { select: { id: true, name: true } } } }, optionGroups: { where: { active: true, options: { some: { active: true } } }, select: { id: true, required: true } } },
       orderBy: [{ active: 'desc' }, { name: 'asc' }],
     });
   }
@@ -84,7 +106,7 @@ export class CatalogController {
       throw new BadRequestException('Envia a imagem ou o endereco da imagem');
     }
     const imageFile = dto.data ? await this.uploads.saveImage(dto.data) : await this.uploads.saveRemote(dto.url!);
-    const updated = await this.prisma.product.update({ where: { id }, data: { imageFile }, include: { category: { select: { id: true, name: true, outlet: true } } } });
+    const updated = await this.prisma.product.update({ where: { id }, data: { imageFile }, include: { category: { select: { id: true, name: true, outlet: true, parentId: true, parent: { select: { id: true, name: true } } } } } });
     await this.uploads.remove(product.imageFile);
     return updated;
   }
@@ -93,7 +115,7 @@ export class CatalogController {
   @Delete('products/:id/image')
   async removeImage(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: JwtPayload) {
     const product = await this.findProduct(id, user);
-    const updated = await this.prisma.product.update({ where: { id }, data: { imageFile: null }, include: { category: { select: { id: true, name: true, outlet: true } } } });
+    const updated = await this.prisma.product.update({ where: { id }, data: { imageFile: null }, include: { category: { select: { id: true, name: true, outlet: true, parentId: true, parent: { select: { id: true, name: true } } } } } });
     await this.uploads.remove(product.imageFile);
     return updated;
   }
@@ -198,6 +220,28 @@ export class CatalogController {
       throw new BadRequestException('hotelId e obrigatorio');
     }
     return scoped;
+  }
+
+  private async categoryParent(hotelId: number, parentId?: number | null) {
+    if (!parentId) {
+      return null;
+    }
+    const parent = await this.prisma.productCategory.findUnique({ where: { id: parentId } });
+    if (!parent || parent.hotelId !== hotelId) {
+      throw new BadRequestException('Categoria-mae invalida para este hotel');
+    }
+    if (parent.parentId) {
+      throw new BadRequestException('A categoria-mae nao pode ser uma subcategoria');
+    }
+    return parent;
+  }
+
+  private async assertCategoryName(hotelId: number, parentId: number | null, name: string, exceptId?: number) {
+    const siblings = await this.prisma.productCategory.findMany({ where: { hotelId, parentId, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { name: true } });
+    const key = name.trim().toLowerCase();
+    if (siblings.some((sibling) => sibling.name.trim().toLowerCase() === key)) {
+      throw new ConflictException(parentId ? 'Ja existe uma subcategoria com este nome nesta categoria' : 'Ja existe uma categoria com este nome');
+    }
   }
 
   private async assertRefs(hotelId: number, data: { categoryId?: number | null; taxRateId?: number | null }) {

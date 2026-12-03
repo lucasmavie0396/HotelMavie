@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { topCategory } from '@/utils/categories';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import RoomAccountPanel from '@/components/RoomAccountPanel.vue';
@@ -50,6 +51,7 @@ const roomSearch = ref('');
 let seenRoomOrders: Set<number> | null = null;
 let roomTimer = 0;
 const categoryFilter = ref<number | 0>(0);
+const subcategoryFilter = ref<number | 0>(0);
 const search = ref('');
 const menuOpen = ref(false);
 const menuRoot = ref<HTMLElement | null>(null);
@@ -85,17 +87,35 @@ const money = (value: string | number) => formatMoney(value, hotels.currency);
 const categories = computed(() => {
   const map = new Map<number, string>();
   for (const product of products.value) {
-    if (product.category) map.set(product.category.id, product.category.name);
+    const top = topCategory(product.category);
+    if (top) map.set(top.id, top.name);
   }
   return [...map.entries()];
 });
+const subcategories = computed(() => {
+  const map = new Map<number, string>();
+  for (const product of products.value) {
+    if (product.category?.parent && product.category.parent.id === categoryFilter.value) map.set(product.category.id, product.category.name);
+  }
+  return [...map.entries()];
+});
+const pickCategory = (id: number) => {
+  categoryFilter.value = id;
+  subcategoryFilter.value = 0;
+  search.value = '';
+};
 const CATEGORY_COLORS = ['border-l-indigo-500', 'border-l-rose-500', 'border-l-amber-500', 'border-l-emerald-500', 'border-l-sky-500', 'border-l-fuchsia-500', 'border-l-orange-500', 'border-l-teal-500'];
 const categoryColor = (id: number | null) => (id ? CATEGORY_COLORS[id % CATEGORY_COLORS.length] : 'border-l-slate-300');
 const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const visibleProducts = computed(() => {
   const term = normalize(search.value);
   if (term) return products.value.filter((p) => p.active && normalize(`${p.name} ${p.sku ?? ''}`).includes(term));
-  return products.value.filter((p) => p.active && (!categoryFilter.value || p.categoryId === categoryFilter.value));
+  return products.value.filter(
+    (p) =>
+      p.active &&
+      (!categoryFilter.value || topCategory(p.category)?.id === categoryFilter.value) &&
+      (!subcategoryFilter.value || p.categoryId === subcategoryFilter.value),
+  );
 });
 const taxIncluded = computed(() =>
   (current.value?.items ?? [])
@@ -193,6 +213,7 @@ function switchMode(value: Mode) {
   view.value = 'tables';
   closing.value = false;
   categoryFilter.value = 0;
+  subcategoryFilter.value = 0;
   load();
 }
 
@@ -556,7 +577,7 @@ onBeforeUnmount(() => {
                 <button v-if="search" class="btn-icon absolute top-1/2 right-0 -translate-y-1/2" type="button" :aria-label="t('pos.clearSearch')" @click="search = ''">✕</button>
               </div>
               <div class="flex shrink-0 gap-2 overflow-x-auto pb-1">
-                <button type="button" class="chip" :class="!categoryFilter ? 'bg-slate-900 text-white' : 'bg-white ring-1 ring-slate-300'" @click="categoryFilter = 0; search = ''">
+                <button type="button" class="chip" :class="!categoryFilter ? 'bg-slate-900 text-white' : 'bg-white ring-1 ring-slate-300'" @click="pickCategory(0)">
                   {{ t('common.all') }}
                 </button>
                 <button
@@ -565,7 +586,22 @@ onBeforeUnmount(() => {
                   type="button"
                   class="chip"
                   :class="categoryFilter === id ? 'bg-slate-900 text-white' : 'bg-white ring-1 ring-slate-300'"
-                  @click="categoryFilter = id; search = ''"
+                  @click="pickCategory(id)"
+                >
+                  {{ name }}
+                </button>
+              </div>
+              <div v-if="categoryFilter && subcategories.length && !search" class="flex shrink-0 gap-2 overflow-x-auto pb-1" data-testid="pos-subcategories">
+                <button type="button" class="chip" :class="!subcategoryFilter ? 'bg-indigo-600 text-white' : 'bg-white ring-1 ring-indigo-200'" @click="subcategoryFilter = 0">
+                  {{ t('common.all') }}
+                </button>
+                <button
+                  v-for="[id, name] in subcategories"
+                  :key="id"
+                  type="button"
+                  class="chip"
+                  :class="subcategoryFilter === id ? 'bg-indigo-600 text-white' : 'bg-white ring-1 ring-indigo-200'"
+                  @click="subcategoryFilter = id"
                 >
                   {{ name }}
                 </button>
@@ -578,7 +614,7 @@ onBeforeUnmount(() => {
                   :key="product.id"
                   type="button"
                   class="relative flex min-h-24 touch-manipulation flex-col justify-between rounded-xl border-l-8 bg-white p-3 text-left shadow-sm ring-1 ring-slate-200 transition select-none hover:shadow active:scale-[0.98] disabled:opacity-40 touch:min-h-28"
-                  :class="categoryColor(product.categoryId)"
+                  :class="categoryColor(topCategory(product.category)?.id ?? null)"
                   :disabled="!current || busy"
                   @click="addItem(product)"
                 >

@@ -217,7 +217,7 @@ const orderInclude = {
   items: {
     orderBy: { createdAt: 'asc' },
     include: {
-      product: { select: { category: { select: { prepStation: true, printerId: true } } } },
+      product: { select: { category: { select: { prepStation: true, printerId: true, parent: { select: { printerId: true } } } } } },
       voidedBy: { select: { name: true } },
       taxRateRef: { select: { rate: true } },
       options: { select: { id: true, optionId: true, groupName: true, name: true, priceDelta: true, ingredientId: true, quantity: true } },
@@ -498,10 +498,13 @@ export class PosService {
     return this.tickets.render((await this.buildPrebill(orderId, user)).ticket);
   }
 
-  private targetOf(order: { outlet: Outlet }, item: { product: { category: { prepStation: PrepStation; printerId: number | null } | null } }) {
+  private targetOf(
+    order: { outlet: Outlet },
+    item: { product: { category: { prepStation: PrepStation; printerId: number | null; parent: { printerId: number | null } | null } | null } },
+  ) {
     return {
       station: item.product.category?.prepStation ?? (order.outlet === Outlet.BAR ? PrepStation.BAR : PrepStation.KITCHEN),
-      printerId: item.product.category?.printerId ?? null,
+      printerId: item.product.category?.printerId ?? item.product.category?.parent?.printerId ?? null,
     };
   }
 
@@ -793,7 +796,7 @@ export class PosService {
         id: true,
         name: true,
         trackStock: true,
-        category: { select: { warehouse: { select: { id: true, active: true } } } },
+        category: { select: { warehouse: { select: { id: true, active: true } }, parent: { select: { warehouse: { select: { id: true, active: true } } } } } },
         recipeItems: { select: { ingredientId: true, quantity: true } },
       },
     });
@@ -808,7 +811,8 @@ export class PosService {
     for (const item of items) {
       const product = products.find((p) => p.id === item.productId);
       if (!product) continue;
-      const source = product.category?.warehouse?.active ? product.category.warehouse.id : null;
+      const warehouse = product.category?.warehouse ?? product.category?.parent?.warehouse;
+      const source = warehouse?.active ? warehouse.id : null;
       if (product.recipeItems.length) {
         for (const line of product.recipeItems) {
           consume(source, line.ingredientId, line.quantity.mul(item.quantity), product.name);

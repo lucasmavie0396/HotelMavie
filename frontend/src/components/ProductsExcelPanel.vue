@@ -10,7 +10,7 @@ interface ImportCheck {
   toCreate: number;
   toUpdate: number;
   newCategories: string[];
-  rows: { line: number; sku: string; name: string; category: string; action: 'CREATE' | 'UPDATE'; errors: string[] }[];
+  rows: { line: number; sku: string; name: string; category: string; subcategory?: string; action: 'CREATE' | 'UPDATE'; errors: string[] }[];
 }
 
 const emit = defineEmits<{ imported: [] }>();
@@ -123,7 +123,7 @@ const apply = () =>
                 <td class="py-1 pr-2 tabular-nums">{{ row.line }}</td>
                 <td class="py-1 pr-2">{{ row.sku || '-' }}</td>
                 <td class="py-1 pr-2">{{ row.name || '-' }}</td>
-                <td class="py-1 pr-2">{{ row.category || '-' }}</td>
+                <td class="py-1 pr-2">{{ row.category ? (row.subcategory ? `${row.category} › ${row.subcategory}` : row.category) : '-' }}</td>
                 <td class="py-1 pr-2">{{ row.action === 'CREATE' ? t('productsExcel.create') : t('productsExcel.update') }}</td>
                 <td class="py-1 text-rose-700">{{ row.errors.join('; ') }}</td>
               </tr>

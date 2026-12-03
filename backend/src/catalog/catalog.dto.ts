@@ -33,6 +33,10 @@ export class CreateCategoryDto {
   @IsOptional()
   @IsInt()
   sortOrder?: number;
+
+  @IsOptional()
+  @IsInt()
+  parentId?: number | null;
 }
 
 export class UpdateCategoryDto extends PartialType(OmitType(CreateCategoryDto, ['hotelId'] as const)) {}

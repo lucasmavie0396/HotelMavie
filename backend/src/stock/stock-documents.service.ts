@@ -13,6 +13,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { Report, ReportSection } from '../reports/report-model';
 import { ReportRenderService } from '../reports/report-render.service';
 import { StockService } from './stock.service';
+import { categoryName, categoryWithParent } from '../catalog/categories';
 
 export class StockDocumentItemDto {
   @IsInt()
@@ -365,7 +366,7 @@ export class StockDocumentsService {
       this.operator(user),
       this.prisma.product.findMany({
         where: { hotelId: warehouse.hotelId, trackStock: true, active: true },
-        include: { category: { select: { name: true } }, stockLevels: { where: { warehouseId } } },
+        include: { category: categoryWithParent, stockLevels: { where: { warehouseId } } },
         orderBy: [{ category: { name: 'asc' } }, { name: 'asc' }],
       }),
     ]);
@@ -379,7 +380,7 @@ export class StockDocumentsService {
     ];
     const rows = products.map((product) => [
       product.name,
-      product.category?.name ?? '-',
+      categoryName(product.category, '-'),
       product.unit,
       ...(withQuantities ? [qty(product.stockLevels[0]?.quantity ?? 0)] : []),
       blank,

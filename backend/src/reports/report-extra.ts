@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { stockDocumentNumber } from '../stock/stock-documents.service';
 import type { Context, Range } from './report-builder.service';
 import { ReportSection } from './report-model';
+import { categoryName, categoryWithParent } from '../catalog/categories';
 
 const ZERO = new Prisma.Decimal(0);
 const WEEKDAYS = ['Domingo', 'Segunda', 'Terca', 'Quarta', 'Quinta', 'Sexta', 'Sabado'];
@@ -514,7 +515,7 @@ export class ExtraReports {
         where: { voidedAt: null, order: { hotelId: hotel.id, status: OrderStatus.CLOSED, closedAt: { gte: range.start, lt: range.end } } },
         _sum: { quantity: true },
       }),
-      this.prisma.product.findMany({ where: { hotelId: hotel.id, active: true, sellable: true }, select: { id: true, name: true, price: true, category: { select: { name: true } } }, orderBy: { name: 'asc' } }),
+      this.prisma.product.findMany({ where: { hotelId: hotel.id, active: true, sellable: true }, select: { id: true, name: true, price: true, category: categoryWithParent }, orderBy: { name: 'asc' } }),
     ]);
     const days = new Map<string, { orders: number; total: Prisma.Decimal }>();
     for (let index = 0; index < range.days; index++) days.set(addDays(range.from, index).toISOString().slice(0, 10), { orders: 0, total: ZERO });
@@ -545,7 +546,7 @@ export class ExtraReports {
         title: `Produtos sem vendas no periodo (${unsold.length})`,
         table: {
           columns: [{ label: 'Produto', weight: 2 }, { label: 'Categoria', weight: 1.2 }, { label: 'Preco', align: 'right' }],
-          rows: unsold.map((product) => [product.name, product.category?.name ?? 'Sem categoria', money(product.price)]),
+          rows: unsold.map((product) => [product.name, categoryName(product.category, 'Sem categoria'), money(product.price)]),
           empty: 'Todos os produtos ativos tiveram vendas',
         },
       },

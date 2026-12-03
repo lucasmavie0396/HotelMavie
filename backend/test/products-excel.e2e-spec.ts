@@ -37,9 +37,9 @@ describe('Produtos em Excel', () => {
     const existing = await ctx.prisma.product.create({ data: { hotelId: hotel.id, sku: 'B1', name: 'Cerveja', price: 2, trackStock: true } });
 
     const bad = await file([
-      ['', '', 'Bebidas', 'un', 50],
-      ['A1', 'Agua', 'Bebidas', 'un', 'abc', '', 99],
-      ['A1', 'Agua 2', '', '', 10],
+      ['', '', 'Bebidas', '', 'un', 50],
+      ['A1', 'Agua', 'Bebidas', '', 'un', 'abc', '', 99],
+      ['A1', 'Agua 2', '', '', '', 10],
     ]);
     const check = await ctx.http().post('/api/products/import/check').set(auth).send({ hotelId: hotel.id, file: bad }).expect(200);
     expect(check.body).toMatchObject({ total: 3, withErrors: 3 });
@@ -51,8 +51,8 @@ describe('Produtos em Excel', () => {
     expect(await ctx.prisma.product.count({ where: { hotelId: hotel.id } })).toBe(1);
 
     const good = await file([
-      ['', 'Agua 0,5 L', 'Bebidas', 'un', '50,5', 20, 16, 'Sim', 'Nao', 'Sim', 24, 48, '', 'Sim'],
-      ['B1', 'Cerveja 2M', 'Bebidas', 'garrafa', 75, '', '', '', '', '', 12],
+      ['', 'Agua 0,5 L', 'Bebidas', '', 'un', '50,5', 20, 16, 'Sim', 'Nao', 'Sim', 24, 48, '', 'Sim'],
+      ['B1', 'Cerveja 2M', 'Bebidas', '', 'garrafa', 75, '', '', '', '', '', 12],
     ]);
     const ok = await ctx.http().post('/api/products/import/check').set(auth).send({ hotelId: hotel.id, file: good }).expect(200);
     expect(ok.body).toMatchObject({ total: 2, withErrors: 0, toCreate: 1, toUpdate: 1, newCategories: ['Bebidas'] });
@@ -82,5 +82,56 @@ describe('Produtos em Excel', () => {
     const reception = await createUser(ctx.prisma, UserRole.RECEPTION, hotel.id);
     const receptionAuth = (await login(ctx, reception.email)).auth;
     await ctx.http().post('/api/products/import').set(receptionAuth).send({ hotelId: hotel.id, file: good }).expect(403);
+  });
+
+  it('cria e usa subcategorias dentro da categoria, exporta-as e aceita ficheiros antigos sem a coluna', async () => {
+    const { hotel } = await createHotel(ctx.prisma);
+    const drinks = await ctx.http().post('/api/product-categories').set(auth).send({ hotelId: hotel.id, name: 'Bebidas', outlet: 'BAR', prepStation: 'BAR' }).expect(201);
+    const wines = await ctx.http().post('/api/product-categories').set(auth).send({ hotelId: hotel.id, name: 'Vinhos', parentId: drinks.body.id }).expect(201);
+
+    const bad = await file([['', 'Sumo', '', 'Sumos', 'un', 3]]);
+    const check = await ctx.http().post('/api/products/import/check').set(auth).send({ hotelId: hotel.id, file: bad }).expect(200);
+    expect(check.body.rows[0].errors).toContain('Indique a Categoria da subcategoria');
+
+    const good = await file([
+      ['', 'Tinto da casa', 'Bebidas', 'Vinhos', 'garrafa', 15],
+      ['', 'Sumo de laranja', 'bebidas', 'Sumos', 'un', 3],
+      ['', 'Bolo', 'Sobremesas', 'Bolos', 'un', 4],
+      ['', 'Pudim', 'Sobremesas', '', 'un', 2],
+      ['', 'Gelado', 'Gelados', 'Outros', 'un', 2],
+      ['', 'Bolacha', 'Sobremesas', 'Outros', 'un', 1],
+    ]);
+    const ok = await ctx.http().post('/api/products/import/check').set(auth).send({ hotelId: hotel.id, file: good }).expect(200);
+    expect(ok.body.withErrors).toBe(0);
+    expect(ok.body.newCategories.sort()).toEqual(['Bebidas > Sumos', 'Gelados', 'Gelados > Outros', 'Sobremesas', 'Sobremesas > Bolos', 'Sobremesas > Outros']);
+    expect(ok.body.rows[0]).toMatchObject({ category: 'Bebidas', subcategory: 'Vinhos' });
+    await ctx.http().post('/api/products/import').set(auth).send({ hotelId: hotel.id, file: good }).expect(200);
+
+    const products = await ctx.prisma.product.findMany({ where: { hotelId: hotel.id }, include: { category: { include: { parent: true } } } });
+    const of = (name: string) => products.find((product) => product.name === name)!.category!;
+    expect(of('Tinto da casa').id).toBe(wines.body.id);
+    expect(of('Sumo de laranja')).toMatchObject({ name: 'Sumos', parentId: drinks.body.id, outlet: 'BAR', prepStation: 'BAR' });
+    expect(of('Bolo').parent?.name).toBe('Sobremesas');
+    expect(of('Pudim')).toMatchObject({ name: 'Sobremesas', parentId: null });
+    expect(of('Bolacha').id).not.toBe(of('Gelado').id);
+    expect(await ctx.prisma.productCategory.count({ where: { hotelId: hotel.id } })).toBe(8);
+
+    const exported = await ctx.http().get('/api/products/export.xlsx').query({ hotelId: hotel.id }).set(auth).buffer(true).parse(parser).expect(200);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(exported.body as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Produtos')!;
+    expect(sheet.getRow(1).getCell(4).value).toBe('Subcategoria');
+    const rows = Array.from({ length: sheet.rowCount - 1 }, (_, index) => sheet.getRow(index + 2)).map((row) => [row.getCell(2).value, row.getCell(3).value, row.getCell(4).value]);
+    expect(rows).toContainEqual(['Tinto da casa', 'Bebidas', 'Vinhos']);
+    expect(rows).toContainEqual(['Pudim', 'Sobremesas', '']);
+
+    const legacy = new ExcelJS.Workbook();
+    const old = legacy.addWorksheet('Produtos');
+    old.addRow(['Codigo', 'Nome', 'Categoria', 'Unidade', 'Preco de venda']);
+    old.addRow(['', 'Cafe', 'Cafetaria', 'un', 1]);
+    const oldFile = Buffer.from(await legacy.xlsx.writeBuffer()).toString('base64');
+    await ctx.http().post('/api/products/import').set(auth).send({ hotelId: hotel.id, file: oldFile }).expect(200);
+    const coffee = await ctx.prisma.product.findFirstOrThrow({ where: { hotelId: hotel.id, name: 'Cafe' }, include: { category: true } });
+    expect(coffee.category).toMatchObject({ name: 'Cafetaria', parentId: null });
   });
 });

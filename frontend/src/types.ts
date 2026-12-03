@@ -382,12 +382,13 @@ export interface ProductCategory {
   printerId: number | null;
   warehouseId: number | null;
   sortOrder: number;
+  parentId: number | null;
 }
 
 export interface Product {
   id: number;
   categoryId: number | null;
-  category: Pick<ProductCategory, 'id' | 'name' | 'outlet'> | null;
+  category: (Pick<ProductCategory, 'id' | 'name' | 'outlet' | 'parentId'> & { parent: { id: number; name: string } | null }) | null;
   name: string;
   sku: string | null;
   unit: string;

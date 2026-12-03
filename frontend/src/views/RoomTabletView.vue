@@ -28,7 +28,7 @@ interface MenuProduct {
   price: string;
   imageFile: string | null;
   categoryId: number | null;
-  category: { id: number; name: string; sortOrder: number } | null;
+  category: { id: number; name: string; sortOrder: number; parent: { id: number; name: string; sortOrder: number } | null } | null;
   outlets: Outlet[];
 }
 
@@ -53,6 +53,7 @@ const orders = ref<RoomOrder[]>([]);
 const tab = ref<'menu' | 'orders'>('menu');
 const outlet = ref<Outlet>('RESTAURANT');
 const category = ref(0);
+const subcategory = ref(0);
 const cart = reactive<CartLine[]>([]);
 const error = ref('');
 const notice = ref('');
@@ -64,12 +65,31 @@ let timers: number[] = [];
 const money = (value: string | number) => formatMoney(value, session.value?.hotel.currency ?? 'EUR');
 const outletInfo = computed(() => session.value?.outlets.find((item) => item.outlet === outlet.value));
 const visible = computed(() => menu.value.filter((product) => product.outlets.includes(outlet.value)));
+type MenuCategory = { id: number; name: string; sortOrder: number };
+const sortCategories = (list: Iterable<MenuCategory>) => [...list].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
 const categories = computed(() => {
-  const map = new Map<number, { id: number; name: string; sortOrder: number }>();
-  for (const product of visible.value) if (product.category) map.set(product.category.id, product.category);
-  return [...map.values()].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+  const map = new Map<number, MenuCategory>();
+  for (const product of visible.value) {
+    const top = product.category?.parent ?? product.category;
+    if (top) map.set(top.id, top);
+  }
+  return sortCategories(map.values());
 });
-const products = computed(() => visible.value.filter((product) => !category.value || product.categoryId === category.value));
+const subcategories = computed(() => {
+  const map = new Map<number, MenuCategory>();
+  for (const product of visible.value) if (product.category?.parent?.id === category.value) map.set(product.category.id, product.category);
+  return sortCategories(map.values());
+});
+const pickCategory = (id: number) => {
+  category.value = id;
+  subcategory.value = 0;
+};
+const products = computed(() =>
+  visible.value.filter(
+    (product) =>
+      (!category.value || (product.category?.parent?.id ?? product.categoryId) === category.value) && (!subcategory.value || product.categoryId === subcategory.value),
+  ),
+);
 const cartTotal = computed(() => cart.reduce((sum, line) => sum + Math.round(line.price * line.quantity * 100) / 100, 0));
 const cartCount = computed(() => cart.reduce((sum, line) => sum + line.quantity, 0));
 const activeOrders = computed(() => orders.value.filter((order) => ['PENDING', 'ACCEPTED', 'ON_THE_WAY'].includes(order.roomServiceStatus)).length);
@@ -137,6 +157,7 @@ function press(digit: string) {
 function chooseOutlet(value: Outlet) {
   outlet.value = value;
   category.value = 0;
+  subcategory.value = 0;
 }
 
 function add(product: MenuProduct) {
@@ -198,6 +219,7 @@ function idleCheck() {
   if (cart.length) cart.splice(0, cart.length);
   tab.value = 'menu';
   category.value = 0;
+  subcategory.value = 0;
   notice.value = '';
   error.value = '';
   if (Date.now() - loadedAt > RELOAD_MS) window.location.reload();
@@ -303,14 +325,29 @@ onBeforeUnmount(() => {
               </button>
             </div>
             <div class="flex gap-2 overflow-x-auto pb-1">
-              <button type="button" class="min-h-12 shrink-0 rounded-full px-5 font-medium" :class="!category ? 'bg-slate-900 text-white' : 'bg-white'" @click="category = 0">{{ t('tablet.all') }}</button>
+              <button type="button" class="min-h-12 shrink-0 rounded-full px-5 font-medium" :class="!category ? 'bg-slate-900 text-white' : 'bg-white'" @click="pickCategory(0)">{{ t('tablet.all') }}</button>
               <button
                 v-for="item in categories"
                 :key="item.id"
                 type="button"
                 class="min-h-12 shrink-0 rounded-full px-5 font-medium"
                 :class="category === item.id ? 'bg-slate-900 text-white' : 'bg-white'"
-                @click="category = item.id"
+                @click="pickCategory(item.id)"
+              >
+                {{ item.name }}
+              </button>
+            </div>
+            <div v-if="category && subcategories.length" class="flex gap-2 overflow-x-auto pb-1" data-testid="tablet-subcategories">
+              <button type="button" class="min-h-12 shrink-0 rounded-full px-5 font-medium" :class="!subcategory ? 'bg-indigo-600 text-white' : 'bg-white ring-1 ring-indigo-200'" @click="subcategory = 0">
+                {{ t('tablet.all') }}
+              </button>
+              <button
+                v-for="item in subcategories"
+                :key="item.id"
+                type="button"
+                class="min-h-12 shrink-0 rounded-full px-5 font-medium"
+                :class="subcategory === item.id ? 'bg-indigo-600 text-white' : 'bg-white ring-1 ring-indigo-200'"
+                @click="subcategory = item.id"
               >
                 {{ item.name }}
               </button>
